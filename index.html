@@ -11,10 +11,6 @@
              padding: 10px 30px; border-radius: 10px; font-size: 16px;
              cursor: pointer; }
   #sendBtn:hover { background: #5fd0a2; }
-  #clearBtn { background: none; color: #aaa; border: 1px solid #666;
-              border-radius: 10px; padding: 9px 16px; font-size: 14px;
-              cursor: pointer; margin-left: 8px; }
-  #clearBtn:hover { color: white; border-color: #e94560; }
 
   #zone { border: 2px dashed #8888aa; border-radius: 10px; padding: 30px;
           width: 360px; margin: 0 auto 30px; text-align: center; color: #aaa;
@@ -66,7 +62,6 @@
 
 <div class="topbar">
   <button id="sendBtn">Отправить работу</button>
-  <button id="clearBtn">Очистить сохранённое</button>
 </div>
 
 <div id="zone">Перетащи сюда папку с .concursant файлами<br><small>(или кликни и выбери папку)</small></div>
@@ -103,36 +98,18 @@
 </div>
 
 <script>
-  // ====== ЗАМЕНИ НИК НА СВОЙ ======
-  var GITHUB_USER = 'Grisha-hub-dot0';
+  // ====== АДРЕС БАЗЫ FIREBASE (уже вписан!) ======
+  var DB_URL = 'https://concursant-440cc-default-rtdb.firebaseio.com';
+  // ================================================
+
+  var GITHUB_USER = 'Grisha-hub-dot0';   // архив проверенных работ
   var GITHUB_REPO = 'concursant';
-  // ================================
 
   var zone = document.getElementById('zone');
   var picker = document.getElementById('picker');
   var fileUrls = {};   // имя файла -> ссылка на скачивание
 
-  // ================= ПАМЯТЬ БРАУЗЕРА (локальные заявки) =================
-  var STORE_KEY = 'concursant_works';
-
-  function loadWorks() {
-    var raw = localStorage.getItem(STORE_KEY);
-    if (!raw) return [];
-    try { return JSON.parse(raw); } catch (e) { return []; }
-  }
-  function saveWorks(works) {
-    localStorage.setItem(STORE_KEY, JSON.stringify(works));
-  }
-  function restoreWorks() {
-    loadWorks().forEach(function (w) {
-      fileUrls[w.fileName] = URL.createObjectURL(
-        new Blob([w.code], { type: 'text/plain;charset=utf-8' }));
-      buildWindow(w.name, w.desc, w.fileName, 'локально');
-    });
-  }
-  restoreWorks();
-
-  // ================= РАБОТЫ ИЗ GITHUB (видны всем!) =================
+  // ================= РАБОТЫ ИЗ FIREBASE (лента для всех!) =================
   function parseConfig(text) {
     var cfg = {};
     text.split(/\r?\n/).forEach(function (line) {
@@ -142,13 +119,32 @@
     return cfg;
   }
 
-  // умеет заходить в подпапки: works/Antivirus/... тоже прочитает
+  function loadFromFirebase() {
+    fetch(DB_URL + '/works.json')
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (!data) return;
+        for (var key in data) {
+          var w = data[key];
+          if (!w || !w.fileName) continue;
+          if (!fileUrls[w.fileName]) {
+            fileUrls[w.fileName] = URL.createObjectURL(
+              new Blob([w.code || ''], { type: 'text/plain;charset=utf-8' }));
+          }
+          buildWindow(w.name, w.desc, w.fileName, 'из ленты');
+        }
+      })
+      .catch(function () { /* база недоступна или нет интернета */ });
+  }
+
+  loadFromFirebase();
+
+  // ================= АРХИВ ПРОВЕРЕННЫХ РАБОТ С GITHUB =================
   function loadFromFolder(url, label) {
     fetch(url)
       .then(function (r) { return r.json(); })
       .then(function (files) {
         if (!Array.isArray(files)) return;
-        // сначала собираем ссылки на программы (.bat, .cs, .vbs)
         files.forEach(function (f) {
           if (/\.(bat|cs|vbs)$/i.test(f.name)) fileUrls[f.name] = f.download_url;
         });
@@ -162,21 +158,15 @@
                 buildWindow(title, cfg.text, cfg.button, label);
               });
           }
-          // если это подпапка — заходим и в неё
-          if (f.type === 'dir') {
-            loadFromFolder(f.url, f.name);
-          }
+          if (f.type === 'dir') loadFromFolder(f.url, f.name);
         });
       })
-      .catch(function () { /* нет интернета или репозиторий ещё не создан */ });
+      .catch(function () { /* репозиторий недоступен */ });
   }
 
-  function loadFromGitHub() {
-    var url = 'https://api.github.com/repos/' + GITHUB_USER + '/' + GITHUB_REPO + '/contents/works';
-    loadFromFolder(url, 'с GitHub');
-  }
-
-  if (GITHUB_USER !== 'ТВОЙ_НИК') loadFromGitHub();
+  loadFromFolder(
+    'https://api.github.com/repos/' + GITHUB_USER + '/' + GITHUB_REPO + '/contents/works',
+    'с GitHub');
 
   // ================= ЗАГРУЗКА ПАПКИ С КОМПЬЮТЕРА =================
   zone.onclick = function () { picker.click(); };
@@ -197,6 +187,15 @@
     }
     if (!configs.length) { alert('В выбранном нет ни одного .concursant файла'); return; }
     configs.forEach(readAndRender);
+  }
+
+  function readAndRender(file) {
+    var reader = new FileReader();
+    reader.onload = function () {
+      var cfg = parseConfig(reader.result);
+      buildWindow(file.name.replace(/\.concursant$/i, ''), cfg.text, cfg.button, 'локально');
+    };
+    reader.readAsText(file, 'utf-8');
   }
 
   // ================= РАМКА =================
@@ -247,15 +246,6 @@
     document.getElementById('list').appendChild(win);
   }
 
-  function readAndRender(file) {
-    var reader = new FileReader();
-    reader.onload = function () {
-      var cfg = parseConfig(reader.result);
-      buildWindow(file.name.replace(/\.concursant$/i, ''), cfg.text, cfg.button, 'локально');
-    };
-    reader.readAsText(file, 'utf-8');
-  }
-
   // ================= ОКОШКО ОТПРАВКИ =================
   var overlay = document.getElementById('overlay');
 
@@ -281,31 +271,33 @@
       return;
     }
 
-    var fileName = work + lang;
+    var work_ = {
+      name: name,
+      desc: desc,
+      fileName: work + lang,
+      code: code
+    };
 
-    fileUrls[fileName] = URL.createObjectURL(
+    // отправляем в базу — увидят ВСЕ!
+    fetch(DB_URL + '/works.json', {
+      method: 'POST',
+      body: JSON.stringify(work_)
+    }).then(function () {
+      alert('Работа отправлена в общую ленту!');
+    }).catch(function () {
+      alert('Не получилось отправить. Проверь интернет.');
+    });
+
+    // сразу показываем у себя, не дожидаясь перезагрузки
+    fileUrls[work_.fileName] = URL.createObjectURL(
       new Blob([code], { type: 'text/plain;charset=utf-8' }));
-
-    var works = loadWorks();
-    works.push({ name: name, desc: desc, fileName: fileName, code: code });
-    saveWorks(works);
-
-    buildWindow(name, desc, fileName, 'локально');
+    buildWindow(name, desc, work_.fileName, 'из ленты');
 
     overlay.classList.remove('show');
     document.getElementById('fName').value = '';
     document.getElementById('fDesc').value = '';
     document.getElementById('fWork').value = '';
     document.getElementById('fCode').value = '';
-
-    alert('Работа сохранена в браузере!\nЧтобы она была видна ВСЕМ — добавь файл ' +
-          work + '.concursant в папку works на GitHub (Add file → Upload files).');
-  };
-
-  document.getElementById('clearBtn').onclick = function () {
-    if (!confirm('Удалить все сохранённые работы из браузера?')) return;
-    saveWorks([]);
-    location.reload();
   };
 </script>
 </body>
