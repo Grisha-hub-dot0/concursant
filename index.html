@@ -2,7 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
-<title>Concursant</title>
+<title>Работы конкурсантов</title>
 <style>
   body { background: #2b2b40; font-family: Arial; padding: 30px; }
   h1 { color: white; text-align: center; }
@@ -35,6 +35,7 @@
   .btn:hover { background: #ff2e63; }
   .codeinfo { font-size: 12px; color: #777; margin-top: 10px; }
   .source { font-size: 11px; color: #999; margin-top: 6px; }
+  .lock { font-size: 11px; color: #999; margin-top: 2px; }
 
   #overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%;
              background: rgba(0,0,0,.6); display: none;
@@ -87,6 +88,9 @@
       <label>Имя отправляемой работы</label>
       <input id="fWork" placeholder="Например: Antivirus">
 
+      <label>Пароль работы <span class="hint">(нужен для удаления; оставь пустым — тогда удалять сможет только админ)</span></label>
+      <input id="fPass" placeholder="Например: MyPassword">
+
       <label>Код отправляемой работы <span class="hint">(выбор языка)</span></label>
       <select id="fLang">
         <option value=".cs">.cs — C#</option>
@@ -108,7 +112,7 @@
   // =================================
 
   // ====== ПАРОЛЬ АДМИНИСТРАТОРА ======
-  // Смена: впиши здесь своё слово и перезалей index.html
+  // Админ может удалить ЛЮБУЮ работу, даже без пароля
   var ADMIN_PASSWORD = 'grisha-admin-2026';
   // ===================================
 
@@ -141,7 +145,7 @@
             fileUrls[w.fileName] = URL.createObjectURL(
               new Blob([w.code || ''], { type: 'text/plain;charset=utf-8' }));
           }
-          buildWindow(w.name, w.desc, w.fileName, 'из ленты', key);
+          buildWindow(w.name, w.desc, w.fileName, 'из ленты', key, w.password);
         }
       })
       .catch(function () { /* база недоступна или нет интернета */ });
@@ -209,8 +213,9 @@
   }
 
   // ================= РАМКА =================
-  // key — ключ записи в Firebase (только для работ из ленты)
-  function buildWindow(title, desc, fileName, source, key) {
+  // key   — ключ записи в Firebase (только у работ из ленты)
+  // pass  — пароль работы (если автор его указал)
+  function buildWindow(title, desc, fileName, source, key, pass) {
     var win = document.createElement('div');
     win.className = 'window';
 
@@ -218,13 +223,13 @@
     bar.className = 'titlebar';
     bar.textContent = title;
 
-    // Кнопка удаления — только для работ из ленты Firebase
     if (key) {
       var del = document.createElement('button');
       del.className = 'delbtn';
       del.textContent = '×';
-      del.title = 'Удалить работу (только админ)';
-      del.onclick = function () { deleteWork(key, win, title); };
+      del.title = pass ? 'Удалить работу (нужен пароль работы или админа)'
+                       : 'Удалить работу (только админ)';
+      del.onclick = function () { deleteWork(key, win, title, pass); };
       bar.appendChild(del);
     }
 
@@ -255,6 +260,13 @@
       content.appendChild(code);
     }
 
+    if (pass) {
+      var lk = document.createElement('div');
+      lk.className = 'lock';
+      lk.textContent = '🔒 защищена паролем';
+      content.appendChild(lk);
+    }
+
     if (source) {
       var s = document.createElement('div');
       s.className = 'source';
@@ -268,10 +280,13 @@
   }
 
   // ================= УДАЛЕНИЕ РАБОТЫ =================
-  function deleteWork(key, win, title) {
-    var pass = prompt('Введите пароль администратора, чтобы удалить работу "' + title + '":');
-    if (pass === null) return;   // нажали «Отмена»
-    if (pass !== ADMIN_PASSWORD) {
+  function deleteWork(key, win, title, pass) {
+    var msg = pass
+      ? 'Введите пароль работы "' + title + '" или пароль администратора:'
+      : 'Работа "' + title + '" без пароля. Введите пароль администратора:';
+    var answer = prompt(msg);
+    if (answer === null) return;   // нажали «Отмена»
+    if (answer !== pass && answer !== ADMIN_PASSWORD) {
       alert('Неверный пароль!');
       return;
     }
@@ -306,6 +321,7 @@
     var name = document.getElementById('fName').value.trim();
     var desc = document.getElementById('fDesc').value.trim();
     var work = document.getElementById('fWork').value.trim();
+    var pass = document.getElementById('fPass').value.trim();
     var code = document.getElementById('fCode').value;
     var lang = document.getElementById('fLang').value;
 
@@ -320,6 +336,10 @@
       fileName: work + lang,
       code: code
     };
+    if (pass) work_.password = pass;
+
+    fileUrls[work_.fileName] = URL.createObjectURL(
+      new Blob([code], { type: 'text/plain;charset=utf-8' }));
 
     // отправляем в базу — увидят ВСЕ!
     fetch(DB_URL + '/works.json', {
@@ -328,24 +348,19 @@
     })
       .then(function (r) { return r.json(); })
       .then(function (resp) {
-        // Firebase возвращает ключ новой записи — сохраняем его
         if (resp && resp.name) {
-          buildWindow(name, desc, work_.fileName, 'из ленты', resp.name);
+          buildWindow(name, desc, work_.fileName, 'из ленты', resp.name, pass);
         }
       })
       .catch(function () {
         alert('Не получилось отправить. Проверь интернет.');
       });
 
-    // сразу показываем у себя, не дожидаясь перезагрузки
-    fileUrls[work_.fileName] = URL.createObjectURL(
-      new Blob([code], { type: 'text/plain;charset=utf-8' }));
-    if (!resp_place) { buildWindow(name, desc, work_.fileName, 'из ленты'); }
-
     overlay.classList.remove('show');
     document.getElementById('fName').value = '';
     document.getElementById('fDesc').value = '';
     document.getElementById('fWork').value = '';
+    document.getElementById('fPass').value = '';
     document.getElementById('fCode').value = '';
   };
 </script>
