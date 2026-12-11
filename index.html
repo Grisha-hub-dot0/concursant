@@ -20,7 +20,8 @@
           width: 360px; margin: 0 auto 30px; text-align: center; color: #aaa;
           cursor: pointer; }
   #zone.drag { border-color: #e94560; color: white; }
- #list { display: flex; flex-wrap: wrap; gap: 20px; justify-content: flex-start; }
+  #list { display: flex; flex-wrap: wrap; gap: 20px;
+          justify-content: flex-start; }
   .window { width: 360px; border: 2px solid #555; border-radius: 8px;
             overflow: hidden; background: #f0f0f0; color: #222;
             box-shadow: 0 10px 30px rgba(0,0,0,.5); }
@@ -32,6 +33,7 @@
          font-size: 16px; }
   .btn:hover { background: #ff2e63; }
   .codeinfo { font-size: 12px; color: #777; margin-top: 10px; }
+  .source { font-size: 11px; color: #999; margin-top: 6px; }
 
   #overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%;
              background: rgba(0,0,0,.6); display: none;
@@ -101,11 +103,16 @@
 </div>
 
 <script>
+  // ====== ЗАМЕНИ НИК НА СВОЙ ======
+  var GITHUB_USER = 'ТВОЙ_НИК';
+  var GITHUB_REPO = 'concursant';
+  // ================================
+
   var zone = document.getElementById('zone');
   var picker = document.getElementById('picker');
   var fileUrls = {};   // имя файла -> ссылка на скачивание
 
-  // ================= СОХРАНЕНИЕ В БРАУЗЕР =================
+  // ================= ПАМЯТЬ БРАУЗЕРА (локальные заявки) =================
   var STORE_KEY = 'concursant_works';
 
   function loadWorks() {
@@ -113,24 +120,65 @@
     if (!raw) return [];
     try { return JSON.parse(raw); } catch (e) { return []; }
   }
-
   function saveWorks(works) {
     localStorage.setItem(STORE_KEY, JSON.stringify(works));
   }
-
-  // при открытии страницы восстанавливаем сохранённые работы
   function restoreWorks() {
-    var works = loadWorks();
-    for (var w of works) {
+    loadWorks().forEach(function (w) {
       fileUrls[w.fileName] = URL.createObjectURL(
         new Blob([w.code], { type: 'text/plain;charset=utf-8' }));
-      buildWindow(w.name, w.desc, w.fileName);
-    }
+      buildWindow(w.name, w.desc, w.fileName, 'локально');
+    });
   }
-
   restoreWorks();
 
-  // ================= ЗАГРУЗКА ПАПКИ =================
+  // ================= РАБОТЫ ИЗ GITHUB (видны всем!) =================
+  function parseConfig(text) {
+    var cfg = {};
+    text.split(/\r?\n/).forEach(function (line) {
+      var i = line.indexOf('=');
+      if (i > 0) cfg[line.slice(0, i).trim().toLowerCase()] = line.slice(i + 1).trim();
+    });
+    return cfg;
+  }
+
+  // умеет заходить в подпапки: works/Antivirus/... тоже прочитает
+  function loadFromFolder(url, label) {
+    fetch(url)
+      .then(function (r) { return r.json(); })
+      .then(function (files) {
+        if (!Array.isArray(files)) return;
+        // сначала собираем ссылки на программы (.bat, .cs, .vbs)
+        files.forEach(function (f) {
+          if (/\.(bat|cs|vbs)$/i.test(f.name)) fileUrls[f.name] = f.download_url;
+        });
+        files.forEach(function (f) {
+          if (/\.concursant$/i.test(f.name)) {
+            fetch(f.download_url)
+              .then(function (r) { return r.text(); })
+              .then(function (t) {
+                var cfg = parseConfig(t);
+                var title = f.name.replace(/\.concursant$/i, '');
+                buildWindow(title, cfg.text, cfg.button, label);
+              });
+          }
+          // если это подпапка — заходим и в неё
+          if (f.type === 'dir') {
+            loadFromFolder(f.url, f.name);
+          }
+        });
+      })
+      .catch(function () { /* нет интернета или репозиторий ещё не создан */ });
+  }
+
+  function loadFromGitHub() {
+    var url = 'https://api.github.com/repos/' + GITHUB_USER + '/' + GITHUB_REPO + '/contents/works';
+    loadFromFolder(url, 'с GitHub');
+  }
+
+  if (GITHUB_USER !== 'ТВОЙ_НИК') loadFromGitHub();
+
+  // ================= ЗАГРУЗКА ПАПКИ С КОМПЬЮТЕРА =================
   zone.onclick = function () { picker.click(); };
   picker.onchange = function () { handle(picker.files); };
   zone.ondragover = function (e) { e.preventDefault(); zone.classList.add('drag'); };
@@ -148,11 +196,11 @@
       else fileUrls[f.name] = URL.createObjectURL(f);
     }
     if (!configs.length) { alert('В выбранном нет ни одного .concursant файла'); return; }
-    for (var c of configs) readAndRender(c);
+    configs.forEach(readAndRender);
   }
 
   // ================= РАМКА =================
-  function buildWindow(title, desc, fileName) {
+  function buildWindow(title, desc, fileName, source) {
     var win = document.createElement('div');
     win.className = 'window';
 
@@ -187,6 +235,13 @@
       content.appendChild(code);
     }
 
+    if (source) {
+      var s = document.createElement('div');
+      s.className = 'source';
+      s.textContent = source;
+      content.appendChild(s);
+    }
+
     win.appendChild(bar);
     win.appendChild(content);
     document.getElementById('list').appendChild(win);
@@ -195,16 +250,8 @@
   function readAndRender(file) {
     var reader = new FileReader();
     reader.onload = function () {
-      var cfg = {};
-      reader.result.split(/\r?\n/).forEach(function (line) {
-        var i = line.indexOf('=');
-        if (i > 0) cfg[line.slice(0, i).trim().toLowerCase()] = line.slice(i + 1).trim();
-      });
-      buildWindow(
-        file.name.replace(/\.concursant$/i, ''),
-        cfg.text,
-        cfg.button
-      );
+      var cfg = parseConfig(reader.result);
+      buildWindow(file.name.replace(/\.concursant$/i, ''), cfg.text, cfg.button, 'локально');
     };
     reader.readAsText(file, 'utf-8');
   }
@@ -239,21 +286,22 @@
     fileUrls[fileName] = URL.createObjectURL(
       new Blob([code], { type: 'text/plain;charset=utf-8' }));
 
-    // сохраняем в память браузера
     var works = loadWorks();
     works.push({ name: name, desc: desc, fileName: fileName, code: code });
     saveWorks(works);
 
-    buildWindow(name, desc, fileName);
+    buildWindow(name, desc, fileName, 'локально');
 
     overlay.classList.remove('show');
     document.getElementById('fName').value = '';
     document.getElementById('fDesc').value = '';
     document.getElementById('fWork').value = '';
     document.getElementById('fCode').value = '';
+
+    alert('Работа сохранена в браузере!\nЧтобы она была видна ВСЕМ — добавь файл ' +
+          work + '.concursant в папку works на GitHub (Add file → Upload files).');
   };
 
-  // кнопка полного отчищения памяти
   document.getElementById('clearBtn').onclick = function () {
     if (!confirm('Удалить все сохранённые работы из браузера?')) return;
     saveWorks([]);
