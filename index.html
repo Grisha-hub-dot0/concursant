@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Concursant</title>
+<style>
+  body { background: #2b2b40; font-family: Arial; padding: 30px; }
+  h1 { color: white; text-align: center; }
+  .topbar { text-align: center; margin-bottom: 25px; }
+  #sendBtn { background: #4caf88; color: white; border: none;
+             padding: 10px 30px; border-radius: 10px; font-size: 16px;
+             cursor: pointer; }
+  #sendBtn:hover { background: #5fd0a2; }
+  #clearBtn { background: none; color: #aaa; border: 1px solid #666;
+              border-radius: 10px; padding: 9px 16px; font-size: 14px;
+              cursor: pointer; margin-left: 8px; }
+  #clearBtn:hover { color: white; border-color: #e94560; }
+
+  #zone { border: 2px dashed #8888aa; border-radius: 10px; padding: 30px;
+          width: 360px; margin: 0 auto 30px; text-align: center; color: #aaa;
+          cursor: pointer; }
+  #zone.drag { border-color: #e94560; color: white; }
+ #list { display: flex; flex-wrap: wrap; gap: 20px; justify-content: flex-start; }
+  .window { width: 360px; border: 2px solid #555; border-radius: 8px;
+            overflow: hidden; background: #f0f0f0; color: #222;
+            box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+  .titlebar { background: #3a3a5c; color: white; padding: 8px 12px;
+              font-weight: bold; }
+  .content { padding: 20px; text-align: center; }
+  .btn { display: inline-block; background: #e94560; color: white;
+         text-decoration: none; padding: 10px 30px; border-radius: 10px;
+         font-size: 16px; }
+  .btn:hover { background: #ff2e63; }
+  .codeinfo { font-size: 12px; color: #777; margin-top: 10px; }
+
+  #overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+             background: rgba(0,0,0,.6); display: none;
+             justify-content: center; align-items: center; }
+  #overlay.show { display: flex; }
+  #modal { background: #ffffff; border-radius: 12px; width: 420px;
+           overflow: hidden; box-shadow: 0 20px 60px rgba(0,0,0,.7); }
+  #modal .mhead { background: linear-gradient(90deg, #4caf88, #3a3a5c);
+                  color: white; padding: 14px 18px; font-weight: bold;
+                  font-size: 18px; }
+  #modal .mbody { padding: 18px; }
+  #modal label { display: block; margin: 12px 0 4px; font-size: 14px;
+                 color: #444; }
+  #modal input, #modal textarea, #modal select {
+             width: 100%; box-sizing: border-box; border: 1px solid #ccc;
+             border-radius: 8px; padding: 8px; font-family: Arial;
+             font-size: 14px; }
+  #modal textarea { height: 90px; resize: vertical; }
+  #modal .hint { font-size: 12px; color: #888; margin: 2px 0 0; }
+  .mfoot { text-align: right; padding: 0 18px 16px; }
+  .mfoot button { border: none; border-radius: 8px; padding: 9px 22px;
+                  font-size: 14px; cursor: pointer; margin-left: 8px; }
+  #cancel { background: #ddd; color: #333; }
+  #submit { background: #4caf88; color: white; }
+  #submit:hover { background: #5fd0a2; }
+</style>
+</head>
+<body>
+<h1>Concursant</h1>
+
+<div class="topbar">
+  <button id="sendBtn">Отправить работу</button>
+  <button id="clearBtn">Очистить сохранённое</button>
+</div>
+
+<div id="zone">Перетащи сюда папку с .concursant файлами<br><small>(или кликни и выбери папку)</small></div>
+<input type="file" id="picker" webkitdirectory hidden>
+
+<div id="list"></div>
+
+<div id="overlay">
+  <div id="modal">
+    <div class="mhead">Отправка работы</div>
+    <div class="mbody">
+      <label>Имя <span class="hint">(не используйте своё настоящее имя)</span></label>
+      <input id="fName" placeholder="Например: Coder_2007">
+
+      <label>Текст <span class="hint">(описание)</span></label>
+      <textarea id="fDesc" placeholder="Что делает твоя работа..."></textarea>
+
+      <label>Имя отправляемой работы</label>
+      <input id="fWork" placeholder="Например: Antivirus">
+
+      <label>Код отправляемой работы <span class="hint">(выбор языка)</span></label>
+      <select id="fLang">
+        <option value=".cs">.cs — C#</option>
+        <option value=".vbs">.vbs — VBScript</option>
+        <option value=".bat">.bat — Batch</option>
+      </select>
+      <textarea id="fCode" placeholder="Вставь сюда код..." style="margin-top:8px"></textarea>
+    </div>
+    <div class="mfoot">
+      <button id="cancel">Отмена</button>
+      <button id="submit">Отправить</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  var zone = document.getElementById('zone');
+  var picker = document.getElementById('picker');
+  var fileUrls = {};   // имя файла -> ссылка на скачивание
+
+  // ================= СОХРАНЕНИЕ В БРАУЗЕР =================
+  var STORE_KEY = 'concursant_works';
+
+  function loadWorks() {
+    var raw = localStorage.getItem(STORE_KEY);
+    if (!raw) return [];
+    try { return JSON.parse(raw); } catch (e) { return []; }
+  }
+
+  function saveWorks(works) {
+    localStorage.setItem(STORE_KEY, JSON.stringify(works));
+  }
+
+  // при открытии страницы восстанавливаем сохранённые работы
+  function restoreWorks() {
+    var works = loadWorks();
+    for (var w of works) {
+      fileUrls[w.fileName] = URL.createObjectURL(
+        new Blob([w.code], { type: 'text/plain;charset=utf-8' }));
+      buildWindow(w.name, w.desc, w.fileName);
+    }
+  }
+
+  restoreWorks();
+
+  // ================= ЗАГРУЗКА ПАПКИ =================
+  zone.onclick = function () { picker.click(); };
+  picker.onchange = function () { handle(picker.files); };
+  zone.ondragover = function (e) { e.preventDefault(); zone.classList.add('drag'); };
+  zone.ondragleave = function () { zone.classList.remove('drag'); };
+  zone.ondrop = function (e) {
+    e.preventDefault();
+    zone.classList.remove('drag');
+    handle(e.dataTransfer.files);
+  };
+
+  function handle(files) {
+    var configs = [];
+    for (var f of files) {
+      if (/\.concursant$/i.test(f.name)) configs.push(f);
+      else fileUrls[f.name] = URL.createObjectURL(f);
+    }
+    if (!configs.length) { alert('В выбранном нет ни одного .concursant файла'); return; }
+    for (var c of configs) readAndRender(c);
+  }
+
+  // ================= РАМКА =================
+  function buildWindow(title, desc, fileName) {
+    var win = document.createElement('div');
+    win.className = 'window';
+
+    var bar = document.createElement('div');
+    bar.className = 'titlebar';
+    bar.textContent = title;
+
+    var content = document.createElement('div');
+    content.className = 'content';
+
+    var p = document.createElement('p');
+    p.textContent = desc || '(без описания)';
+    content.appendChild(p);
+
+    if (fileName) {
+      var a = document.createElement('a');
+      a.className = 'btn';
+      a.textContent = fileName;
+      if (fileUrls[fileName]) {
+        a.href = fileUrls[fileName];
+        a.download = fileName;
+      } else {
+        a.onclick = function () {
+          alert('Файл "' + fileName + '" не найден'); return false;
+        };
+      }
+      content.appendChild(a);
+
+      var code = document.createElement('div');
+      code.className = 'codeinfo';
+      code.textContent = 'Код: ' + fileName;
+      content.appendChild(code);
+    }
+
+    win.appendChild(bar);
+    win.appendChild(content);
+    document.getElementById('list').appendChild(win);
+  }
+
+  function readAndRender(file) {
+    var reader = new FileReader();
+    reader.onload = function () {
+      var cfg = {};
+      reader.result.split(/\r?\n/).forEach(function (line) {
+        var i = line.indexOf('=');
+        if (i > 0) cfg[line.slice(0, i).trim().toLowerCase()] = line.slice(i + 1).trim();
+      });
+      buildWindow(
+        file.name.replace(/\.concursant$/i, ''),
+        cfg.text,
+        cfg.button
+      );
+    };
+    reader.readAsText(file, 'utf-8');
+  }
+
+  // ================= ОКОШКО ОТПРАВКИ =================
+  var overlay = document.getElementById('overlay');
+
+  document.getElementById('sendBtn').onclick = function () {
+    overlay.classList.add('show');
+  };
+  document.getElementById('cancel').onclick = function () {
+    overlay.classList.remove('show');
+  };
+  overlay.onclick = function (e) {
+    if (e.target === overlay) overlay.classList.remove('show');
+  };
+
+  document.getElementById('submit').onclick = function () {
+    var name = document.getElementById('fName').value.trim();
+    var desc = document.getElementById('fDesc').value.trim();
+    var work = document.getElementById('fWork').value.trim();
+    var code = document.getElementById('fCode').value;
+    var lang = document.getElementById('fLang').value;
+
+    if (!name || !work || !code.trim()) {
+      alert('Заполни имя, название работы и код!');
+      return;
+    }
+
+    var fileName = work + lang;
+
+    fileUrls[fileName] = URL.createObjectURL(
+      new Blob([code], { type: 'text/plain;charset=utf-8' }));
+
+    // сохраняем в память браузера
+    var works = loadWorks();
+    works.push({ name: name, desc: desc, fileName: fileName, code: code });
+    saveWorks(works);
+
+    buildWindow(name, desc, fileName);
+
+    overlay.classList.remove('show');
+    document.getElementById('fName').value = '';
+    document.getElementById('fDesc').value = '';
+    document.getElementById('fWork').value = '';
+    document.getElementById('fCode').value = '';
+  };
+
+  // кнопка полного отчищения памяти
+  document.getElementById('clearBtn').onclick = function () {
+    if (!confirm('Удалить все сохранённые работы из браузера?')) return;
+    saveWorks([]);
+    location.reload();
+  };
+</script>
+</body>
+</html>
