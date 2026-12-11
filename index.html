@@ -20,9 +20,14 @@
           justify-content: flex-start; }
   .window { width: 360px; border: 2px solid #555; border-radius: 8px;
             overflow: hidden; background: #f0f0f0; color: #222;
-            box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+            box-shadow: 0 10px 30px rgba(0,0,0,.5); position: relative; }
   .titlebar { background: #3a3a5c; color: white; padding: 8px 12px;
-              font-weight: bold; }
+              font-weight: bold; padding-right: 40px; }
+  .delbtn { position: absolute; top: 5px; right: 8px; background: none;
+            border: none; color: #ff8a9d; font-size: 20px; cursor: pointer;
+            font-weight: bold; display: none; }
+  .window:hover .delbtn { display: block; }
+  .delbtn:hover { color: #ff2e63; }
   .content { padding: 20px; text-align: center; }
   .btn { display: inline-block; background: #e94560; color: white;
          text-decoration: none; padding: 10px 30px; border-radius: 10px;
@@ -98,9 +103,14 @@
 </div>
 
 <script>
-  // ====== АДРЕС БАЗЫ FIREBASE (уже вписан!) ======
+  // ====== АДРЕС БАЗЫ FIREBASE ======
   var DB_URL = 'https://concursant-440cc-default-rtdb.firebaseio.com';
-  // ================================================
+  // =================================
+
+  // ====== ПАРОЛЬ АДМИНИСТРАТОРА ======
+  // Смена: впиши здесь своё слово и перезалей index.html
+  var ADMIN_PASSWORD = 'grisha-admin-2026';
+  // ===================================
 
   var GITHUB_USER = 'Grisha-hub-dot0';   // архив проверенных работ
   var GITHUB_REPO = 'concursant';
@@ -131,7 +141,7 @@
             fileUrls[w.fileName] = URL.createObjectURL(
               new Blob([w.code || ''], { type: 'text/plain;charset=utf-8' }));
           }
-          buildWindow(w.name, w.desc, w.fileName, 'из ленты');
+          buildWindow(w.name, w.desc, w.fileName, 'из ленты', key);
         }
       })
       .catch(function () { /* база недоступна или нет интернета */ });
@@ -199,13 +209,24 @@
   }
 
   // ================= РАМКА =================
-  function buildWindow(title, desc, fileName, source) {
+  // key — ключ записи в Firebase (только для работ из ленты)
+  function buildWindow(title, desc, fileName, source, key) {
     var win = document.createElement('div');
     win.className = 'window';
 
     var bar = document.createElement('div');
     bar.className = 'titlebar';
     bar.textContent = title;
+
+    // Кнопка удаления — только для работ из ленты Firebase
+    if (key) {
+      var del = document.createElement('button');
+      del.className = 'delbtn';
+      del.textContent = '×';
+      del.title = 'Удалить работу (только админ)';
+      del.onclick = function () { deleteWork(key, win, title); };
+      bar.appendChild(del);
+    }
 
     var content = document.createElement('div');
     content.className = 'content';
@@ -246,6 +267,28 @@
     document.getElementById('list').appendChild(win);
   }
 
+  // ================= УДАЛЕНИЕ РАБОТЫ =================
+  function deleteWork(key, win, title) {
+    var pass = prompt('Введите пароль администратора, чтобы удалить работу "' + title + '":');
+    if (pass === null) return;   // нажали «Отмена»
+    if (pass !== ADMIN_PASSWORD) {
+      alert('Неверный пароль!');
+      return;
+    }
+    fetch(DB_URL + '/works/' + key + '.json', { method: 'DELETE' })
+      .then(function (r) {
+        if (r.ok) {
+          win.remove();
+          alert('Работа удалена из ленты.');
+        } else {
+          alert('Не получилось удалить.');
+        }
+      })
+      .catch(function () {
+        alert('Нет связи с базой.');
+      });
+  }
+
   // ================= ОКОШКО ОТПРАВКИ =================
   var overlay = document.getElementById('overlay');
 
@@ -282,16 +325,22 @@
     fetch(DB_URL + '/works.json', {
       method: 'POST',
       body: JSON.stringify(work_)
-    }).then(function () {
-      alert('Работа отправлена в общую ленту!');
-    }).catch(function () {
-      alert('Не получилось отправить. Проверь интернет.');
-    });
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (resp) {
+        // Firebase возвращает ключ новой записи — сохраняем его
+        if (resp && resp.name) {
+          buildWindow(name, desc, work_.fileName, 'из ленты', resp.name);
+        }
+      })
+      .catch(function () {
+        alert('Не получилось отправить. Проверь интернет.');
+      });
 
     // сразу показываем у себя, не дожидаясь перезагрузки
     fileUrls[work_.fileName] = URL.createObjectURL(
       new Blob([code], { type: 'text/plain;charset=utf-8' }));
-    buildWindow(name, desc, work_.fileName, 'из ленты');
+    if (!resp_place) { buildWindow(name, desc, work_.fileName, 'из ленты'); }
 
     overlay.classList.remove('show');
     document.getElementById('fName').value = '';
